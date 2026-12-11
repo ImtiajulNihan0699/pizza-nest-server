@@ -2,6 +2,11 @@
 // Apply these to protected endpoints, e.g.:
 //   router.get("/orders", verifyToken, verifyRole("vendor"), async (req, res) => { ... });
 
+import { getDB } from "../config/db.js";
+
+// The client sends the Better Auth session token as "Authorization: Bearer <token>".
+// Better Auth saves every login in the "session" collection of the same
+// database, so we look the token up there to find out who is calling.
 export async function verifyToken(req, res, next) {
   const authHeader = req.headers.authorization || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
@@ -10,9 +15,38 @@ export async function verifyToken(req, res, next) {
     return res.status(401).send({ error: "Unauthorized" });
   }
 
-  // TODO: verify the token with the auth provider you choose, then set
-  // req.user = { email, role } and call next().
-  return res.status(501).send({ error: "Token verification is not configured yet" });
+  try {
+    const db = getDB();
+
+    const session = await db.collection("session").findOne({ token });
+
+    if (!session) {
+      return res.status(401).send({ error: "Unauthorized" });
+    }
+
+    if (session.expiresAt < new Date()) {
+      return res.status(401).send({ error: "Session expired. Please sign in again." });
+    }
+
+    const user = await db.collection("user").findOne({ _id: session.userId });
+
+    if (!user) {
+      return res.status(401).send({ error: "Unauthorized" });
+    }
+
+    // The role comes from the database, never from the request, so nobody can
+    // send a fake role in the header.
+    req.user = {
+      id: String(user._id),
+      email: user.email,
+      role: user.role,
+    };
+
+    next();
+  } catch (error) {
+    console.error("Token verification failed:", error);
+    return res.status(500).send({ error: "Internal Server Error" });
+  }
 }
 
 // Allows the request only if the logged-in user has one of the given roles.
