@@ -1,2 +1,6 @@
 node_modules
+
+# Every .env file is local only - except the example, which has no real values.
 .env
+.env.*
+!.env.example

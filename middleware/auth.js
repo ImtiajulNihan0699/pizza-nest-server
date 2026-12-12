@@ -2,6 +2,7 @@
 // Apply these to protected endpoints, e.g.:
 //   router.get("/orders", verifyToken, verifyRole("vendor"), async (req, res) => { ... });
 
+import { ObjectId } from "mongodb";
 import { getDB } from "../config/db.js";
 
 // The client sends the Better Auth session token as "Authorization: Bearer <token>".
@@ -28,7 +29,12 @@ export async function verifyToken(req, res, next) {
       return res.status(401).send({ error: "Session expired. Please sign in again." });
     }
 
-    const user = await db.collection("user").findOne({ _id: session.userId });
+    // session.userId is saved as a string, but user._id is an ObjectId.
+    const userId = ObjectId.isValid(session.userId)
+      ? new ObjectId(session.userId)
+      : session.userId;
+
+    const user = await db.collection("user").findOne({ _id: userId });
 
     if (!user) {
       return res.status(401).send({ error: "Unauthorized" });

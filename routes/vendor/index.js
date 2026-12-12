@@ -1,9 +1,111 @@
-
 import { Router } from "express";
+import { ObjectId } from "mongodb";
 import { getDB } from "../../config/db.js";
+import { getStripe } from "../../config/stripe.js";
 import { verifyToken, verifyRole } from "../../middleware/auth.js";
 
 const router = Router();
+
+// How many menu items a vendor on the free plan may have in total.
+const FREE_ITEM_LIMIT = 3;
+
+// Reads the plan straight from the database, so the frontend can never fake it.
+async function getVendorPlan(vendorId) {
+  const db = getDB();
+
+  const user = await db
+    .collection("user")
+    .findOne({ _id: new ObjectId(vendorId) });
+
+  const premium = user?.premium === true;
+
+  // Counts every item the vendor has ever created. It is stored on the user
+  // document and never goes down, so deleting an item does not hand the free
+  // slot back. Vendors from before this counter existed start from the items
+  // they already have.
+  const itemCount =
+    user?.menuItemsCreated ??
+    (await db.collection("menuItems").countDocuments({ vendorId }));
+
+  return {
+    premium,
+    itemCount,
+    limit: FREE_ITEM_LIMIT,
+    canAddItem: premium || itemCount < FREE_ITEM_LIMIT,
+  };
+}
+
+// GET: The vendor's plan and how much of the free plan they have used.
+router.get("/subscription", verifyToken, verifyRole("vendor"), async (req, res) => {
+  try {
+    const plan = await getVendorPlan(req.user.id);
+
+    return res.status(200).json({
+      success: true,
+      message: "Subscription status fetched successfully.",
+      data: plan,
+    });
+  } catch (error) {
+    console.error("Error fetching subscription status:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch subscription status.",
+    });
+  }
+});
+
+// POST: Start a Stripe Checkout Session for the Premium subscription.
+// The price always comes from .env, never from the frontend.
+router.post("/subscription/checkout", verifyToken, verifyRole("vendor"), async (req, res) => {
+  try {
+    if (!process.env.STRIPE_PRICE_ID) {
+      console.error("STRIPE_PRICE_ID is missing in .env");
+
+      return res.status(500).json({
+        success: false,
+        message: "Subscription is not configured yet.",
+      });
+    }
+
+    const clientUrl = process.env.CLIENT_URL || "http://localhost:3000";
+
+    const session = await getStripe().checkout.sessions.create({
+      // A one-off payment, because the Premium price is a one-time $50 that
+      // unlocks unlimited menu items for good. "subscription" mode would need a
+      // recurring price, and Stripe refuses a one-time price there.
+      mode: "payment",
+      line_items: [{ price: process.env.STRIPE_PRICE_ID, quantity: 1 }],
+      customer_email: req.user.email,
+      // The webhook reads this to know whose Premium to switch on.
+      metadata: { userId: req.user.id },
+      // Your success page is src/app/success/page.tsx, and it needs the
+      // session id to confirm the payment with Stripe.
+      success_url: `${clientUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${clientUrl}/dashboard/vendor/subscription?canceled=true`,
+    });
+
+    console.log(
+      "Checkout session created:",
+      session.id,
+      "for vendor:",
+      req.user.id
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Checkout session created.",
+      data: { url: session.url, sessionId: session.id },
+    });
+  } catch (error) {
+    console.error("Error creating checkout session:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to start checkout.",
+    });
+  }
+});
 
 // GET: Fetch the logged-in vendor's menu items
 router.get(
@@ -73,6 +175,19 @@ router.post(
 
       const vendorId = req.user.id;
 
+      // The real check. A free vendor stops at three items, however they got
+      // here, and the frontend is told to send them to the subscription page.
+      const plan = await getVendorPlan(vendorId);
+
+      if (!plan.canAddItem) {
+        return res.status(403).json({
+          success: false,
+          upgradeRequired: true,
+          message:
+            "You have reached your free plan limit. Please upgrade to Premium to add more menu items.",
+        });
+      }
+
       const newMenuItem = {
         name: name.trim(),
         description: description.trim(),
@@ -91,6 +206,14 @@ router.post(
         .collection("menuItems")
         .insertOne(newMenuItem);
 
+      // Mark one free slot as used. This never goes back down.
+      await db
+        .collection("user")
+        .updateOne(
+          { _id: new ObjectId(vendorId) },
+          { $set: { menuItemsCreated: plan.itemCount + 1 } }
+        );
+
       return res.status(201).json({
         success: true,
         message: "Menu item submitted successfully for approval.",
@@ -105,6 +228,130 @@ router.post(
       return res.status(500).json({
         success: false,
         message: "Failed to add menu item.",
+      });
+    }
+  }
+);
+
+// POST: Confirm a Checkout session with Stripe, then switch Premium on.
+// Premium is NOT granted just because the success page was opened: the payment
+// is re-read from Stripe here, and only a session that Stripe itself reports as
+// paid, and that carries this vendor's id in its metadata, is accepted.
+// The webhook does the same thing, so whichever arrives first wins and the
+// second one changes nothing.
+router.post(
+  "/payments/checkout-verify",
+  verifyToken,
+  verifyRole("vendor"),
+  async (req, res) => {
+    try {
+      const { sessionId } = req.body;
+
+      if (!sessionId) {
+        return res.status(400).json({
+          success: false,
+          message: "Session ID is required",
+        });
+      }
+
+      const {
+        status,
+        payment_status,
+        customer_email,
+        metadata,
+        payment_intent,
+      } = await getStripe().checkout.sessions.retrieve(sessionId);
+
+      // The session must belong to the logged-in vendor.
+      if (metadata?.userId !== req.user.id) {
+        console.error(
+          "checkout-verify: session",
+          sessionId,
+          "belongs to",
+          metadata?.userId,
+          "but was sent by",
+          req.user.id
+        );
+
+        return res.status(403).json({
+          success: false,
+          message: "This payment does not belong to you",
+        });
+      }
+
+      if (status !== "complete" || payment_status !== "paid") {
+        console.log(
+          "checkout-verify: session",
+          sessionId,
+          "not paid. status:",
+          status,
+          "payment_status:",
+          payment_status
+        );
+
+        return res.status(400).json({
+          success: false,
+          message: "Payment verification failed",
+        });
+      }
+
+      const db = getDB();
+
+      // Save the payment once. Opening the success page twice, or the webhook
+      // arriving as well, must not create a second document.
+      await db.collection("payment").updateOne(
+        { sessionId },
+        {
+          $setOnInsert: {
+            sessionId,
+            userId: req.user.id,
+            customer_email,
+            payment_status,
+            payment_intent,
+            payment_date: new Date(),
+          },
+        },
+        { upsert: true }
+      );
+
+      // req.user.id is the vendor's _id as a string.
+      const vendorId = ObjectId.isValid(req.user.id)
+        ? new ObjectId(req.user.id)
+        : req.user.id;
+
+      const updateResult = await db
+        .collection("user")
+        .updateOne(
+          { _id: vendorId },
+          { $set: { premium: true, premiumActivatedAt: new Date() } }
+        );
+
+      console.log("checkout-verify: premium update for", req.user.id, {
+        matched: updateResult.matchedCount,
+        modified: updateResult.modifiedCount,
+      });
+
+      if (updateResult.matchedCount === 0) {
+        return res.status(500).json({
+          success: false,
+          message: "Could not find your vendor account to upgrade.",
+        });
+      }
+
+      // Read the plan back, so the page shows what the database really says.
+      const plan = await getVendorPlan(req.user.id);
+
+      return res.status(200).json({
+        success: true,
+        message: "Payment verified successfully",
+        data: plan,
+      });
+    } catch (error) {
+      console.error("Error verifying payment:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to verify payment.",
       });
     }
   }

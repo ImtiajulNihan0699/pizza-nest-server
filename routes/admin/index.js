@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { getDB } from "../../config/db.js";
+import { verifyToken, verifyRole } from "../../middleware/auth.js";
 
 const router = Router();
 
@@ -7,13 +8,29 @@ const router = Router();
 // manage users and roles, manage vendors, approve/reject menu items,
 // platform data, dashboard data.
 
-router.get("/users", async (req, res) => {
+// GET: Every registered user, for the admin user-management page.
+router.get("/users", verifyToken, verifyRole("admin"), async (req, res) => {
   try {
-    const users = await getDB().collection("user").find().toArray();
-    res.send({ users });
-  } catch (err) {
-    console.error(err);
-    res.status(500).send({ error: "Internal Server Error" });
+    const db = getDB();
+
+    const users = await db
+      .collection("user")
+      .find()
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    return res.status(200).json({
+      success: true,
+      message: "Users fetched successfully.",
+      data: users,
+    });
+  } catch (error) {
+    console.error("Error fetching users:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch users.",
+    });
   }
 });
 

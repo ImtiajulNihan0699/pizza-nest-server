@@ -6,7 +6,7 @@ const router = Router();
 // Customer endpoints go here:
 // browse/search approved menu items, place and view orders, own profile.
 
-// GET: Every available menu item, from all vendors.
+// GET: Every approved, active menu item, from all vendors.
 // Public on purpose: this is what the Browse Menu page shows to visitors.
 router.get("/menu", async (req, res) => {
   try {
@@ -14,7 +14,7 @@ router.get("/menu", async (req, res) => {
 
     const menuItems = await db
       .collection("menuItems")
-      .find({ isActive: true })
+      .find({ isActive: true, status: "approved" })
       .sort({ createdAt: -1 })
       .toArray();
 
