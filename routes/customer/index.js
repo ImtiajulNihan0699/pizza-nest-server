@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { getDB } from "../../config/db.js";
+import { ObjectId } from "mongodb";
 
 const router = Router();
 
@@ -67,4 +68,82 @@ router.get("/menu", async (req, res) => {
   }
 });
 
+
+// GET: Fetch one approved and active menu item by ID.
+router.get("/menu/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid menu item ID.",
+      });
+    }
+
+    const db = getDB();
+
+    const menuItem = await db.collection("menuItems").findOne({
+      _id: new ObjectId(id),
+      isActive: true,
+      status: "approved",
+    });
+
+    if (!menuItem) {
+      return res.status(404).json({
+        success: false,
+        message: "Menu item not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Menu item fetched successfully.",
+      data: menuItem,
+    });
+  } catch (error) {
+    console.error("Error fetching menu item:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch menu item.",
+    });
+  }
+});
+// GET: Fetch orders belonging to a customer.
+router.get("/orders", async (req, res) => {
+  try {
+    const db = getDB();
+    const { customerId } = req.query;
+
+    if (!customerId) {
+      return res.status(400).json({
+        success: false,
+        message: "Customer ID is required.",
+      });
+    }
+
+    const orders = await db
+      .collection("orders")
+      .find({
+        customerId: customerId.toString(),
+        orderStatus: { $ne: "rejected" },
+      })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    return res.status(200).json({
+      success: true,
+      message: "Customer orders fetched successfully.",
+      data: orders,
+    });
+  } catch (error) {
+    console.error("Fetch customer orders error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Could not fetch customer orders.",
+    });
+  }
+});
 export default router;
