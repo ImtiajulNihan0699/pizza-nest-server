@@ -525,4 +525,158 @@ router.post(
   }
 );
 
+
+// GET: Fetch orders received by this vendor.
+router.get("/orders", async (req, res) => {
+  try {
+    const vendorId = req.query.vendorId;
+
+    if (!vendorId) {
+      return res.status(400).json({
+        success: false,
+        message: "Vendor ID is required.",
+      });
+    }
+
+    const db = getDB();
+
+    const orders = await db
+      .collection("orders")
+      .find({ vendorId: vendorId.toString() })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    return res.status(200).json({
+      success: true,
+      message: "Vendor orders fetched successfully.",
+      data: orders,
+    });
+  } catch (error) {
+    console.error("Error fetching vendor orders:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Could not fetch vendor orders.",
+    });
+  }
+});
+
+
+// PATCH: Approve a customer order.
+router.patch("/orders/:id/approve", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { vendorId } = req.body;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid order ID.",
+      });
+    }
+
+    if (!vendorId) {
+      return res.status(400).json({
+        success: false,
+        message: "Vendor ID is required.",
+      });
+    }
+
+    const db = getDB();
+
+    const result = await db.collection("orders").updateOne(
+      {
+        _id: new ObjectId(id),
+        vendorId: vendorId.toString(),
+        orderStatus: "pending",
+      },
+      {
+        $set: {
+          orderStatus: "completed",
+          updatedAt: new Date(),
+        },
+      },
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Pending order not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Order approved successfully.",
+    });
+  } catch (error) {
+    console.error("Error approving order:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Could not approve order.",
+    });
+  }
+});
+
+
+// PATCH: Reject a customer order.
+router.patch("/orders/:id/reject", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { vendorId } = req.body;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid order ID.",
+      });
+    }
+
+    if (!vendorId) {
+      return res.status(400).json({
+        success: false,
+        message: "Vendor ID is required.",
+      });
+    }
+
+    const db = getDB();
+
+    const result = await db.collection("orders").updateOne(
+      {
+        _id: new ObjectId(id),
+        vendorId: vendorId.toString(),
+        orderStatus: "pending",
+      },
+      {
+        $set: {
+          orderStatus: "rejected",
+          updatedAt: new Date(),
+        },
+      },
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Pending order not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Order rejected successfully.",
+    });
+  } catch (error) {
+    console.error("Error rejecting order:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Could not reject order.",
+    });
+  }
+});
+
+
+
 export default router;
