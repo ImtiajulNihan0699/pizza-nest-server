@@ -361,6 +361,51 @@ router.put("/menu/:id", async (req, res) => {
 });
 
 
+// DELETE: Remove a menu item belonging to the vendor.
+router.delete("/menu/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { vendorId } = req.body;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).send({
+        error: "Invalid menu item ID.",
+      });
+    }
+
+    if (!vendorId || !ObjectId.isValid(vendorId)) {
+      return res.status(400).send({
+        error: "Valid vendor ID is required.",
+      });
+    }
+
+    const db = getDB();
+
+    const result = await db.collection("menuItems").deleteOne({
+      _id: new ObjectId(id),
+      vendorId: vendorId,
+    });
+
+    if (result.deletedCount === 0) {
+      return res.status(404).send({
+        error: "Menu item not found or you don't own this item.",
+      });
+    }
+
+    return res.status(200).send({
+      success: true,
+      message: "Menu item deleted successfully.",
+    });
+  } catch (error) {
+    console.error("Delete menu item error:", error);
+
+    return res.status(500).send({
+      error: "Failed to delete menu item.",
+    });
+  }
+});
+
+
 // POST: Confirm a Checkout session with Stripe, then switch Premium on.
 // Premium is NOT granted just because the success page was opened: the payment
 // is re-read from Stripe here, and only a session that Stripe itself reports as
