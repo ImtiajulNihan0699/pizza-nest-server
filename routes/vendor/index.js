@@ -268,6 +268,99 @@ router.post(
   }
 );
 
+
+// PUT: Update an existing menu item
+router.put("/menu/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { name, description, price, category, image, vendorId } = req.body;
+
+    // Validate menu item ID
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid menu item ID.",
+      });
+    }
+
+    // Validate required fields
+    if (
+      !name?.trim() ||
+      !description?.trim() ||
+      !category?.trim() ||
+      !image?.trim() ||
+      price === undefined ||
+      price === null ||
+      price === ""
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide all required menu item fields.",
+      });
+    }
+
+    const numericPrice = Number(price);
+
+    if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid price.",
+      });
+    }
+
+    if (!vendorId || !ObjectId.isValid(vendorId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid vendor ID is required.",
+      });
+    }
+
+    const db = getDB();
+
+    const result = await db.collection("menuItems").updateOne(
+      {
+        _id: new ObjectId(id),
+        vendorId,
+      },
+      {
+        $set: {
+          name: name.trim(),
+          description: description.trim(),
+          price: numericPrice,
+          category: category.trim(),
+          image: image.trim(),
+        },
+      },
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Menu item not found or you don't own this item.",
+      });
+    }
+
+    const updatedItem = await db.collection("menuItems").findOne({
+      _id: new ObjectId(id),
+      vendorId,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Menu item updated successfully.",
+      data: updatedItem,
+    });
+  } catch (error) {
+    console.error("Error updating menu item:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update menu item.",
+    });
+  }
+});
+
+
 // POST: Confirm a Checkout session with Stripe, then switch Premium on.
 // Premium is NOT granted just because the success page was opened: the payment
 // is re-read from Stripe here, and only a session that Stripe itself reports as

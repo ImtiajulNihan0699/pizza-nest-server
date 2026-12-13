@@ -67,5 +67,4 @@ router.get("/menu", async (req, res) => {
   }
 });
 
-
 export default router;
