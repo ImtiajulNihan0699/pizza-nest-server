@@ -34,6 +34,61 @@ router.get("/users", async (req, res) => {
   }
 });
 
+// PATCH: Update a registered user's role.
+router.patch("/users/:id/role", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { role } = req.body;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid user id.",
+      });
+    }
+
+    const allowedRoles = ["admin", "vendor", "customer"];
+
+    if (!allowedRoles.includes(role)) {
+      return res.status(400).json({
+        success: false,
+        message: "Role must be admin, vendor or customer.",
+      });
+    }
+
+    const db = getDB();
+
+    const result = await db.collection("user").updateOne(
+      { _id: new ObjectId(id) },
+      {
+        $set: {
+          role,
+          updatedAt: new Date(),
+        },
+      }
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "User role updated successfully.",
+      data: { _id: id, role },
+    });
+  } catch (error) {
+    console.error("Error updating user role:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update user role.",
+    });
+  }
+});
 
 // GET: Fetch all vendor payment transactions for the admin.
 router.get(
