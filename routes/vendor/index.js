@@ -1,4 +1,6 @@
 import { Router } from "express";
+import verifyToken from "../../middleware/verifyToken.js";
+import verifyRole from "../../middleware/verifyRole.js";
 import { ObjectId } from "mongodb";
 import { getDB } from "../../config/db.js";
 import { getStripe } from "../../config/stripe.js";
@@ -35,18 +37,9 @@ async function getVendorPlan(vendorId) {
 }
 
 // GET: The vendor's plan and how much of the free plan they have used.
-router.get("/subscription", async (req, res) => {
+router.get("/subscription", verifyToken, verifyRole("vendor"), async (req, res) => {
   try {
-    // TEMPORARY: authentication is removed, so the vendor id must come in with
-    // the request. Put req.user.id back when authentication is added again.
-    const vendorId = req.query.vendorId;
-
-    if (!vendorId) {
-      return res.status(400).json({
-        success: false,
-        message: "vendorId is required until authentication is added back.",
-      });
-    }
+    const vendorId = req.user.id;
 
     const plan = await getVendorPlan(vendorId);
 
@@ -67,18 +60,9 @@ router.get("/subscription", async (req, res) => {
 
 // POST: Start a Stripe Checkout Session for the Premium subscription.
 // The price always comes from .env, never from the frontend.
-router.post("/subscription/checkout", async (req, res) => {
+router.post("/subscription/checkout", verifyToken, verifyRole("vendor"), async (req, res) => {
   try {
-    // TEMPORARY: authentication is removed, so the vendor id must come in with
-    // the request. Put req.user.id back when authentication is added again.
-    const vendorId = req.body.vendorId;
-
-    if (!vendorId) {
-      return res.status(400).json({
-        success: false,
-        message: "vendorId is required until authentication is added back.",
-      });
-    }
+    const vendorId = req.user.id;
 
     if (!process.env.STRIPE_PRICE_ID) {
       console.error("STRIPE_PRICE_ID is missing in .env");
@@ -97,7 +81,7 @@ router.post("/subscription/checkout", async (req, res) => {
       // recurring price, and Stripe refuses a one-time price there.
       mode: "payment",
       line_items: [{ price: process.env.STRIPE_PRICE_ID, quantity: 1 }],
-      customer_email: req.body.email,
+      customer_email: req.user.email,
       // The webhook reads this to know whose Premium to switch on.
       metadata: { userId: vendorId },
       // Your success page is src/app/success/page.tsx, and it needs the
@@ -131,18 +115,11 @@ router.post("/subscription/checkout", async (req, res) => {
 // GET: Fetch the logged-in vendor's menu items
 router.get(
   "/menu",
+  verifyToken,
+  verifyRole("vendor"),
   async (req, res) => {
     try {
-      // TEMPORARY: see the note above - no authentication, so the vendor id
-      // comes in with the request.
-      const vendorId = req.query.vendorId;
-
-      if (!vendorId) {
-        return res.status(400).json({
-          success: false,
-          message: "vendorId is required until authentication is added back.",
-        });
-      }
+      const vendorId = req.user.id;
 
       const db = getDB();
 
@@ -171,6 +148,8 @@ router.get(
 // POST: Add a new menu item
 router.post(
   "/menu",
+  verifyToken,
+  verifyRole("vendor"),
   async (req, res) => {
     try {
       const { name, description, price, category, image } = req.body;
@@ -199,16 +178,7 @@ router.post(
         });
       }
 
-      // TEMPORARY: see the note above - no authentication, so the vendor id
-      // comes in with the request body.
-      const vendorId = req.body.vendorId;
-
-      if (!vendorId) {
-        return res.status(400).json({
-          success: false,
-          message: "vendorId is required until authentication is added back.",
-        });
-      }
+      const vendorId = req.user.id;
 
       // The real check. A free vendor stops at three items, however they got
       // here, and the frontend is told to send them to the subscription page.
@@ -270,10 +240,14 @@ router.post(
 
 
 // PUT: Update an existing menu item
-router.put("/menu/:id", async (req, res) => {
+router.put("/menu/:id", verifyToken, verifyRole("vendor"), async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, description, price, category, image, vendorId } = req.body;
+    const { name, description, price, category, image } = req.body;
+
+    // The owner comes from the verified token, never from the request body,
+    // so nobody can edit another vendor's item by sending their id.
+    const vendorId = req.user.id;
 
     // Validate menu item ID
     if (!ObjectId.isValid(id)) {
@@ -362,10 +336,10 @@ router.put("/menu/:id", async (req, res) => {
 
 
 // DELETE: Remove a menu item belonging to the vendor.
-router.delete("/menu/:id", async (req, res) => {
+router.delete("/menu/:id", verifyToken, verifyRole("vendor"), async (req, res) => {
   try {
     const { id } = req.params;
-    const { vendorId } = req.body;
+    const vendorId = req.user.id;
 
     if (!ObjectId.isValid(id)) {
       return res.status(400).send({
@@ -414,6 +388,8 @@ router.delete("/menu/:id", async (req, res) => {
 // second one changes nothing.
 router.post(
   "/payments/checkout-verify",
+  verifyToken,
+  verifyRole("vendor"),
   async (req, res) => {
     try {
       const { sessionId } = req.body;
@@ -433,19 +409,25 @@ router.post(
         payment_intent,
       } = await getStripe().checkout.sessions.retrieve(sessionId);
 
-      // TEMPORARY: with authentication removed there is no logged-in vendor to
-      // compare against, so the vendor is taken from the session's own metadata,
-      // which Stripe holds. Restore the "belongs to you" check with authentication.
-      const vendorUserId = metadata?.userId;
+      // The session must belong to the logged-in vendor, so nobody can send
+      // somebody else's session id and take their Premium.
+      if (metadata?.userId !== req.user.id) {
+        console.error(
+          "checkout-verify: session",
+          sessionId,
+          "belongs to",
+          metadata?.userId,
+          "but was sent by",
+          req.user.id
+        );
 
-      if (!vendorUserId) {
-        console.error("checkout-verify: session", sessionId, "has no userId in metadata");
-
-        return res.status(400).json({
+        return res.status(403).json({
           success: false,
-          message: "This payment is not linked to a vendor account",
+          message: "This payment does not belong to you",
         });
       }
+
+      const vendorUserId = req.user.id;
 
       if (status !== "complete" || payment_status !== "paid") {
         console.log(
@@ -527,9 +509,9 @@ router.post(
 
 
 // GET: Fetch orders received by this vendor.
-router.get("/orders", async (req, res) => {
+router.get("/orders", verifyToken, verifyRole("vendor"), async (req, res) => {
   try {
-    const vendorId = req.query.vendorId;
+    const vendorId = req.user.id;
 
     if (!vendorId) {
       return res.status(400).json({
@@ -563,10 +545,10 @@ router.get("/orders", async (req, res) => {
 
 
 // PATCH: Approve a customer order.
-router.patch("/orders/:id/approve", async (req, res) => {
+router.patch("/orders/:id/approve", verifyToken, verifyRole("vendor"), async (req, res) => {
   try {
     const { id } = req.params;
-    const { vendorId } = req.body;
+    const vendorId = req.user.id;
 
     if (!ObjectId.isValid(id)) {
       return res.status(400).json({
@@ -621,10 +603,10 @@ router.patch("/orders/:id/approve", async (req, res) => {
 
 
 // PATCH: Reject a customer order.
-router.patch("/orders/:id/reject", async (req, res) => {
+router.patch("/orders/:id/reject", verifyToken, verifyRole("vendor"), async (req, res) => {
   try {
     const { id } = req.params;
-    const { vendorId } = req.body;
+    const vendorId = req.user.id;
 
     if (!ObjectId.isValid(id)) {
       return res.status(400).json({

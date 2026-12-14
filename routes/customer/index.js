@@ -1,4 +1,6 @@
 import { Router } from "express";
+import verifyToken from "../../middleware/verifyToken.js";
+import verifyRole from "../../middleware/verifyRole.js";
 import { getDB } from "../../config/db.js";
 import { ObjectId } from "mongodb";
 
@@ -111,10 +113,10 @@ router.get("/menu/:id", async (req, res) => {
   }
 });
 // GET: Fetch orders belonging to a customer.
-router.get("/orders", async (req, res) => {
+router.get("/orders", verifyToken, verifyRole("customer"), async (req, res) => {
   try {
     const db = getDB();
-    const { customerId } = req.query;
+    const customerId = req.user.id;
 
     if (!customerId) {
       return res.status(400).json({
