@@ -1,6 +1,6 @@
 import { Router } from "express";
 import verifyToken from "../../middleware/verifyToken.js";
-import verifyRole from "../../middleware/verifyRole.js";
+import verifyAdmin from "../../middleware/adminMiddleware.js";
 import { getDB } from "../../config/db.js";
 import { ObjectId } from "mongodb";
 
@@ -11,7 +11,7 @@ const router = Router();
 // platform data, dashboard data.
 
 // GET: Every registered user, for the admin user-management page.
-router.get("/users", verifyToken, verifyRole("admin"), async (req, res) => {
+router.get("/users", verifyToken, verifyAdmin, async (req, res) => {
   try {
     const db = getDB();
 
@@ -37,7 +37,7 @@ router.get("/users", verifyToken, verifyRole("admin"), async (req, res) => {
 });
 
 // PATCH: Update a registered user's role.
-router.patch("/users/:id/role", verifyToken, verifyRole("admin"), async (req, res) => {
+router.patch("/users/:id/role", verifyToken, verifyAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const { role } = req.body;
@@ -96,7 +96,7 @@ router.patch("/users/:id/role", verifyToken, verifyRole("admin"), async (req, re
 router.get(
   "/transactions",
   verifyToken,
-  verifyRole("admin"),
+  verifyAdmin,
   async (req, res) => {
     try {
       const db = getDB();
@@ -158,7 +158,7 @@ router.get(
 
 
 // GET: Every menu item from every vendor, for the admin approval page.
-router.get("/menu", verifyToken, verifyRole("admin"), async (req, res) => {
+router.get("/menu", verifyToken, verifyAdmin, async (req, res) => {
   try {
     const db = getDB();
 
@@ -185,7 +185,7 @@ router.get("/menu", verifyToken, verifyRole("admin"), async (req, res) => {
 
 // PATCH: Approve or reject one menu item. Only an approved item is shown on
 // the public Browse Menu page, so this is what makes a new pizza go live.
-router.patch("/menu/:id", verifyToken, verifyRole("admin"), async (req, res) => {
+router.patch("/menu/:id", verifyToken, verifyAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
